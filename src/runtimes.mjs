@@ -35,10 +35,9 @@ export const RUNTIMES = [
     signals: { files: ['supabase/config.toml'] },
     manager: 'deno',
     pkg: '@relintio/supabase',
-    install: null,
     docs: 'https://relintio.com/docs/quickstart/supabase',
     env: 'supabase-secrets',
-    note: "Edge Functions are Deno: import from 'jsr:@relintio/supabase' — there is nothing to install. Set the licence key with `supabase secrets set`.",
+    note: "Edge Functions are Deno: the dependency belongs in the functions import map, not a package.json. Set the licence key with `supabase secrets set`.",
   },
   {
     id: 'firebase',
@@ -48,7 +47,7 @@ export const RUNTIMES = [
     pkg: '@relintio/firebase',
     docs: 'https://relintio.com/docs/quickstart/firebase',
     env: 'firebase-secrets',
-    note: 'Install inside functions/, not the repository root — that is the package.json Firebase deploys. Declare the secret in the onRequest options or the function runs unprotected.',
+    note: 'Install inside functions/, not the repository root, because that is the package.json Firebase deploys. Declare the secret in the onRequest options or the function runs unprotected.',
   },
   {
     id: 'wordpress',
@@ -60,7 +59,7 @@ export const RUNTIMES = [
     install: ['wp', 'plugin', 'install', './relintio-agent.zip', '--activate'],
     docs: 'https://relintio.com/docs/quickstart/wordpress',
     env: 'wp-config',
-    note: 'Download the plugin zip from the dashboard, then activate it.',
+    note: 'The plugin zip is generated for your licence, so it has to come from the dashboard before the CLI can activate it.',
   },
   {
     id: 'shopify',
@@ -119,7 +118,7 @@ export const RUNTIMES = [
     docs: 'https://relintio.com/docs/quickstart/expo',
     env: 'dotenv',
     companion: true,
-    note: 'Native has no DOM, so the device signals are a smaller, truthful subset. `domain` is required — a native app has no location.hostname to read.',
+    note: 'Native has no DOM, so the device signals are a smaller, truthful subset. `domain` is required because a native app has no location.hostname to read.',
   },
   {
     id: 'vue',
@@ -218,6 +217,10 @@ export const RUNTIMES = [
     signals: { files: ['pom.xml', 'build.gradle', 'build.gradle.kts'] },
     manager: 'maven',
     pkg: 'com.relintio:relintio-agent',
+    // Maven and Gradle both refuse a coordinate without one, and there is no
+    // `mvn add` to resolve it for us, so the number lives here and
+    // `SdkDocsVersionGuardTest` holds it to what agents/java/pom.xml declares.
+    version: '0.5.1',
     docs: 'https://relintio.com/docs/quickstart/java',
     env: 'dotenv',
   },
@@ -243,20 +246,38 @@ export const RUNTIMES = [
 
 export const BY_ID = Object.fromEntries(RUNTIMES.map((r) => [r.id, r]));
 
-/** Install argv for a runtime, given the package manager actually in use. */
+/**
+ * Install argv for a runtime whose package manager declares the dependency as
+ * part of installing it.
+ *
+ * That qualifier is the whole point. `pip install` resolves into whichever
+ * interpreter is first on PATH and `mvn dependency:get` into the local
+ * repository, and neither writes a line the project keeps, so both reported a
+ * success that the next clean build did not have and that `doctor` correctly
+ * called missing. Those runtimes return null here and are planned in
+ * `install.mjs`, which declares the dependency in the manifest instead.
+ *
+ * `manager` is the project's own, from its lockfile, so a pnpm workspace is
+ * never handed npm.
+ */
 export function installCommand(runtime, manager) {
   const pkg = runtime.pkg;
+
+  // Every agent published to npm, whichever framework it binds. There was
+  // never a reason for nine of these to be unhandled: the package name differs
+  // and nothing else does.
+  if (runtime.manager === 'npm') {
+    if (manager === 'yarn') return ['yarn', 'add', pkg];
+    if (manager === 'pnpm') return ['pnpm', 'add', pkg];
+    if (manager === 'bun') return ['bun', 'add', pkg];
+    return ['npm', 'install', pkg];
+  }
+
   switch (runtime.id) {
-    case 'node':
-    case 'react':
-      if (manager === 'yarn') return ['yarn', 'add', pkg];
-      if (manager === 'pnpm') return ['pnpm', 'add', pkg];
-      if (manager === 'bun') return ['bun', 'add', pkg];
-      return ['npm', 'install', pkg];
-    case 'python':
-      if (manager === 'poetry') return ['poetry', 'add', pkg];
-      if (manager === 'uv') return ['uv', 'add', pkg];
-      return ['pip', 'install', pkg];
+    // Expo pins to the versions its SDK release supports, so its own installer
+    // is the correct one and a bare `npm install` is not.
+    case 'expo':
+      return runtime.install;
     case 'php':
       return ['composer', 'require', pkg];
     case 'go':
@@ -265,8 +286,6 @@ export function installCommand(runtime, manager) {
       return ['bundle', 'add', pkg];
     case 'rust':
       return ['cargo', 'add', pkg];
-    case 'java':
-      return ['mvn', 'dependency:get', `-Dartifact=${pkg}:LATEST`];
     case 'dotnet':
       return ['dotnet', 'add', 'package', pkg];
     case 'zig':

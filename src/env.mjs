@@ -50,7 +50,7 @@ export function upsertEnv(dir, values, { file = '.env' } = {}) {
 
   if (added.length) {
     if (lines.length && lines[lines.length - 1].trim() !== '') lines.push('');
-    lines.push('# Relintio — https://relintio.com/docs');
+    lines.push('# Relintio (https://relintio.com/docs)');
     for (const key of added) lines.push(`${key}=${quoteIfNeeded(values[key])}`);
   }
 

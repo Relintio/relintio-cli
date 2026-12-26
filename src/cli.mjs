@@ -2,9 +2,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from './args.mjs';
+import { RUNTIMES } from './runtimes.mjs';
 import * as ui from './ui.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+/*
+ * Wrapped from the runtime table, not typed out.
+ *
+ * The hand-written list named twelve of the twenty-one and had not been
+ * touched since the nine bindings landed, so `--runtime nuxt` worked and
+ * `--help` said it did not exist.
+ */
+function runtimeIds(indent = ' '.repeat(30), width = 48) {
+  const lines = [];
+  let line = '';
+
+  for (const id of RUNTIMES.map((r) => r.id)) {
+    const next = line ? `${line}, ${id}` : id;
+    if (next.length > width && line) {
+      lines.push(`${line},`);
+      line = id;
+      continue;
+    }
+    line = next;
+  }
+
+  if (line) lines.push(line);
+
+  return lines.join(`\n${indent}`);
+}
 
 export function readVersion() {
   try {
@@ -16,8 +43,8 @@ export function readVersion() {
   }
 }
 
-const HELP = `
-  ${ui.c.bold('relintio')} — application protection, in your runtime
+export const HELP_TEXT = `
+  ${ui.c.bold('relintio')}: application protection, in your runtime
 
   ${ui.c.gray('Usage')}
     npx relintio@latest <command> [options]
@@ -30,8 +57,8 @@ const HELP = `
   ${ui.c.gray('Options')}
     -k, --license-key <key>   License key (default: UP_LICENSE_KEY or .env)
     -d, --domain <host>       Domain to bind the license to
-    -r, --runtime <id>        Skip detection: node, react, python, php, go,
-                              ruby, rust, java, dotnet, zig, wordpress, shopify
+    -r, --runtime <id>        Skip detection. Honoured by init and doctor:
+                              ${runtimeIds()}
         --api-url <url>       Control plane (default: https://api.relintio.com/v1)
         --cwd <dir>           Project root (default: the current directory)
     -y, --yes                 Accept every prompt
@@ -68,7 +95,7 @@ export async function main(argv = process.argv.slice(2)) {
   const command = args._[0];
 
   if (!command || args.help) {
-    ui.line(HELP);
+    ui.line(HELP_TEXT);
     return command || args.help ? 0 : 1;
   }
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RUNTIMES, BY_ID } from './runtimes.mjs';
+import { pomDeclares } from './manifest.mjs';
 
 function exists(dir, name) {
   try {
@@ -92,52 +93,147 @@ export function pythonPackageManager(dir = process.cwd()) {
   } catch {
     /* not a pyproject project */
   }
+  // Pipenv writes the Pipfile as it installs, which is the property that
+  // matters here: it is a declaring installer, unlike bare pip.
+  if (exists(dir, 'Pipfile')) return 'pipenv';
   return 'pip';
 }
 
-export function packageManagerFor(runtimeId, dir = process.cwd()) {
-  if (runtimeId === 'node' || runtimeId === 'react') {
-    return nodePackageManager(dir);
-  }
-  if (runtimeId === 'python') return pythonPackageManager(dir);
-  return BY_ID[runtimeId]?.manager ?? null;
+/** Which Java build files this directory has, which is not always one. */
+export function javaBuildFiles(dir = process.cwd()) {
+  return {
+    maven: exists(dir, 'pom.xml'),
+    gradle: ['build.gradle', 'build.gradle.kts'].filter((f) => exists(dir, f)),
+  };
 }
 
+export function packageManagerFor(runtimeId, dir = process.cwd()) {
+  const runtime = BY_ID[runtimeId];
+  if (!runtime) return null;
+
+  // Every npm-published agent takes the manager from the project's lockfile,
+  // not from the table. The table only knows the registry.
+  if (runtime.manager === 'npm') return nodePackageManager(dir);
+
+  if (runtimeId === 'python') return pythonPackageManager(dir);
+  if (runtimeId === 'java') {
+    const java = javaBuildFiles(dir);
+    return !java.maven && java.gradle.length ? 'gradle' : 'maven';
+  }
+
+  return runtime.manager;
+}
+
+function mentions(file, needle) {
+  try {
+    return fs.readFileSync(file, 'utf8').includes(needle);
+  } catch {
+    return false;
+  }
+}
+
+/** Every file in this directory that MSBuild would treat as a project. */
+function dotnetProjects(dir) {
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => /\.(cs|fs|vb)proj$/.test(f))
+      .map((f) => path.join(dir, f));
+  } catch {
+    return [];
+  }
+}
+
+/*
+ * Where each runtime writes down what it depends on.
+ *
+ * This is the file `doctor` reads, so it has to be the file `init` writes. The
+ * two disagreed on Python and Java because the install never wrote anything,
+ * and on .NET for a duller reason: the runtime had no entry at all here, so a
+ * `dotnet add package` that had genuinely edited the csproj was still reported
+ * as missing on the very next command.
+ */
+const DECLARATIONS = {
+  python: ['pyproject.toml', 'requirements.txt', 'Pipfile'],
+  php: ['composer.json'],
+  go: ['go.mod'],
+  ruby: ['Gemfile'],
+  rust: ['Cargo.toml'],
+  zig: ['build.zig.zon'],
+};
+
+// Supabase Edge Functions resolve through an import map rather than a
+// package.json, and Supabase's own layout puts the shared one beside the
+// functions.
+const DENO_IMPORT_MAPS = [
+  'supabase/functions/deno.json',
+  'supabase/functions/deno.jsonc',
+  'supabase/functions/import_map.json',
+  'supabase/deno.json',
+  'deno.json',
+  'deno.jsonc',
+  'import_map.json',
+];
+
 /**
- * Is the agent already installed? Cheap, best-effort, per-runtime.
- * A false negative only costs a redundant install; a false positive
- * would silently skip the step, so every check errs toward "no".
+ * Is the agent already declared by this project? Cheap, best-effort,
+ * per-runtime. A false negative only costs a redundant install; a false
+ * positive would silently skip the step, so every check errs toward "no".
+ *
+ * This is also what makes `init` safe to run twice, so it has to answer for
+ * every runtime `init` can now finish, not just the two it started with.
  */
 export function alreadyInstalled(runtimeId, dir = process.cwd()) {
   const runtime = BY_ID[runtimeId];
   if (!runtime?.pkg) return false;
 
-  if (runtimeId === 'node' || runtimeId === 'react') {
-    const node = nodeDependencies(dir);
-    return Boolean(node?.names.has(runtime.pkg));
+  if (runtime.manager === 'npm' || runtimeId === 'expo') {
+    // Firebase deploys functions/package.json, so that is the manifest that
+    // decides whether the deployed function has the agent in it.
+    const roots = runtimeId === 'firebase' ? [path.join(dir, 'functions'), dir] : [dir];
+    return roots.some((root) => Boolean(nodeDependencies(root)?.names.has(runtime.pkg)));
   }
 
-  const manifests = {
-    python: ['pyproject.toml', 'requirements.txt', 'Pipfile'],
-    php: ['composer.json'],
-    go: ['go.mod'],
-    ruby: ['Gemfile'],
-    rust: ['Cargo.toml'],
-    java: ['pom.xml', 'build.gradle', 'build.gradle.kts'],
-    zig: ['build.zig.zon'],
-  }[runtimeId];
+  if (runtimeId === 'supabase') {
+    return DENO_IMPORT_MAPS.some((name) => mentions(path.join(dir, name), runtime.pkg));
+  }
 
+  if (runtimeId === 'dotnet') {
+    return dotnetProjects(dir).some((file) => mentions(file, runtime.pkg));
+  }
+
+  if (runtimeId === 'java') {
+    // Maven spells the coordinate across two elements, so the Gradle form of
+    // the same dependency is not a substring of a pom that declares it.
+    const [groupId, artifactId] = runtime.pkg.split(':');
+    const pom = readOrNull(path.join(dir, 'pom.xml'));
+
+    return (
+      (pom !== null && pomDeclares(pom, { groupId, artifactId })) ||
+      ['build.gradle', 'build.gradle.kts'].some((name) =>
+        mentions(path.join(dir, name), runtime.pkg),
+      )
+    );
+  }
+
+  if (runtimeId === 'wordpress') {
+    // WordPress has no dependency file. The plugin directory is the record of
+    // what is installed, which is what `wp plugin install` unpacks into.
+    return exists(dir, 'wp-content/plugins/relintio-agent');
+  }
+
+  const manifests = DECLARATIONS[runtimeId];
   if (!manifests) return false;
 
-  return manifests.some((name) => {
-    try {
-      return fs
-        .readFileSync(path.join(dir, name), 'utf8')
-        .includes(runtime.pkg);
-    } catch {
-      return false;
-    }
-  });
+  return manifests.some((name) => mentions(path.join(dir, name), runtime.pkg));
+}
+
+function readOrNull(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
 }
 
 /**

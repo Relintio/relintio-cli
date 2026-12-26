@@ -1,6 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { detect, alreadyInstalled, readEnvFile, guessDomain, packageManagerFor } from '../detect.mjs';
+import { BY_ID } from '../runtimes.mjs';
 import { DEFAULT_API_URL, looksLikeLicenseKey } from '../env.mjs';
 import { verifyLicense } from '../verify.mjs';
 import * as ui from '../ui.mjs';
@@ -14,11 +15,39 @@ export async function doctor(args, { version }) {
   const checks = [];
 
   const found = detect(dir);
-  const runtime = found[0];
+
+  /*
+   * `--runtime` is honoured here, not just in `init`.
+   *
+   * The flag is documented in `--help` as a global option, and both hints
+   * below told the reader to reach for it, and this command then ignored it
+   * and used detection anyway. So the advice a failing check gave you did
+   * nothing, silently: `doctor --runtime php` on a repository that also has a
+   * package.json reported Node, checked for the wrong package, and told you
+   * the wrong thing was missing.
+   *
+   * Same resolution as `init`, including the unknown-id failure, so the two
+   * commands cannot disagree about what an id means.
+   */
+  let runtime = found[0];
+  let overridden = false;
+
+  if (args.runtime) {
+    const chosen = BY_ID[args.runtime];
+
+    if (!chosen) {
+      ui.fail(`Unknown runtime "${args.runtime}".`);
+      ui.detail(`Known runtimes: ${Object.keys(BY_ID).join(', ')}`);
+      return 1;
+    }
+
+    runtime = chosen;
+    overridden = true;
+  }
 
   checks.push(
     runtime
-      ? { ok: true, label: `Runtime: ${runtime.label}` }
+      ? { ok: true, label: `Runtime: ${runtime.label}${overridden ? ' (from --runtime)' : ''}` }
       : {
           ok: false,
           label: 'No supported runtime detected',
@@ -26,7 +55,9 @@ export async function doctor(args, { version }) {
         },
   );
 
-  if (found.length > 1) {
+  // Only worth saying when detection is what decided. If the caller named a
+  // runtime, an ambiguity they have already resolved is not a warning.
+  if (!overridden && found.length > 1) {
     checks.push({
       ok: null,
       label: `Multiple runtimes matched: ${found.map((r) => r.label).join(', ')}`,
@@ -34,7 +65,16 @@ export async function doctor(args, { version }) {
     });
   }
 
-  if (runtime) {
+  if (runtime && !runtime.pkg) {
+    // Shopify has no package anywhere on disk, and the missing-dependency
+    // branch below read `runtime.pkg` straight into its label, so this check
+    // used to report that "null is not in this project's manifest".
+    checks.push({
+      ok: true,
+      label: `${runtime.label} installs from the dashboard, so there is nothing to declare here`,
+      hint: runtime.docs,
+    });
+  } else if (runtime) {
     const installed = alreadyInstalled(runtime.id, dir);
     checks.push(
       installed
@@ -99,7 +139,7 @@ export async function doctor(args, { version }) {
       : {
           ok: null,
           label: 'No domain inferred from this project',
-          hint: 'Verification needs one — pass --domain example.com.',
+          hint: 'Verification needs one. Pass --domain example.com.',
         },
   );
 
@@ -110,6 +150,13 @@ export async function doctor(args, { version }) {
         ? { ok: true, label: 'Control plane says the license is active' }
         : { ok: false, label: result.message, hint: result.hint },
     );
+
+    // The allowance, when the answer carried one. Not a failure: going over it
+    // withdraws no protection, so it must not fail a pipeline, and a person who
+    // cannot see it coming finds out from an invoice instead.
+    if (result.warning) {
+      checks.push({ ok: null, label: result.warning, hint: result.warningHint });
+    }
   }
 
   if (args.json) {

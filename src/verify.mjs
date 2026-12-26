@@ -123,7 +123,7 @@ export function interpret(status, body = {}, url = '') {
       code: 'expired',
       status,
       message: message || 'The subscription on this license has expired.',
-      hint: 'Renew at https://relintio.com/subscribe — protection is disabled until you do.',
+      hint: 'Protection is disabled until you renew at https://relintio.com/subscribe.',
     };
   }
 
@@ -136,8 +136,73 @@ export function interpret(status, body = {}, url = '') {
     };
   }
 
+  /*
+   * The control plane refuses an out-of-date agent with a 200.
+   *
+   * It has to: an agent that treats a refusal as a transport failure retries in
+   * a loop, and one that treats it as fatal unprotects the site. But this
+   * command read the status code and called it active, so `doctor` printed
+   * "the license is active" at a project whose agent the platform will not talk
+   * to. That is the one thing this command exists to catch.
+   */
+  if (body?.status === 'outdated') {
+    return {
+      ok: false,
+      code: 'outdated',
+      status,
+      message:
+        message || 'The control plane is refusing this agent version as too old.',
+      hint: body?.minimum_version
+        ? `Upgrade the agent to ${body.minimum_version} or newer.`
+        : 'Upgrade the agent to the current release.',
+    };
+  }
+
+  /*
+   * A successful answer that carries no policy is not a protected site.
+   *
+   * `/agent/verify` answers 200 with `status: success`, a null payload and a
+   * sentence when the domain is over the plan's site allowance or has been
+   * unlinked from the licence. The licence is genuinely fine; the site is
+   * genuinely unprotected, permanently and silently, and it is the exact
+   * failure a person runs this command to find. Reading only the status code
+   * turned the one answer that means "you are not protected" into an all-clear.
+   *
+   * Distinguished by the null payload rather than by matching the sentence: the
+   * wording is the control plane's to change and there are several of them.
+   */
+  if (status >= 200 && status < 300 && body?.status === 'success' && body?.payload === null) {
+    return {
+      ok: false,
+      code: 'not-enforcing',
+      status,
+      message:
+        message || 'The license is active but this domain is not receiving a policy.',
+      hint: 'Check the domain against the licence at https://relintio.com/licenses.',
+    };
+  }
+
   if (status >= 200 && status < 300) {
-    return { ok: true, code: 'active', status, body };
+    /*
+     * The allowance is a billing state and never a security one: going over it
+     * withdraws nothing. Reported so a deploy pipeline can see it coming, and
+     * reported as a warning rather than a failure so it cannot fail a build
+     * over an invoice.
+     */
+    const quota = body?.quota_status;
+
+    return {
+      ok: true,
+      code: 'active',
+      status,
+      body,
+      ...(quota && quota !== 'ok'
+        ? {
+            warning: `Monthly event allowance: ${quota}.`,
+            warningHint: 'Protection is unaffected. This is a billing threshold.',
+          }
+        : {}),
+    };
   }
 
   return {

@@ -1,6 +1,6 @@
 {
   "name": "relintio",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "description": "Install and verify Relintio application protection in any project. Detects your runtime, installs the right agent SDK, wires the middleware, and confirms the license is live.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",

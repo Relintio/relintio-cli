@@ -47,7 +47,6 @@ jobs:
           mkdir -p /tmp/smoke
           printf '{"dependencies":{"express":"^4.21.2"}}' > /tmp/smoke/package.json
           printf "const express = require('express');\nconst app = express();\napp.listen(3000);\n" > /tmp/smoke/server.js
-          node bin/relintio.mjs init \
+          UP_LICENSE_KEY=UP_TEST_ci0000000000 node bin/relintio.mjs init \
             --cwd /tmp/smoke \
-            --license-key UP_TEST_ci0000000000 \
             --dry-run --yes --no-verify

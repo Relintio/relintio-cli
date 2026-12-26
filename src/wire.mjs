@@ -25,11 +25,11 @@ app.use(ultimateProtectorExpress({
 }));
 `,
   },
-  // Browser runtimes take a publishable key and nothing else. This snippet
-  // used to paste `licenseKey={import.meta.env.VITE_UP_LICENSE_KEY}` into an
-  // app root — a bundler inlines that, so every visitor received the HMAC key
-  // that signs challenge passports. The provider now refuses anything that
-  // does not begin `pk_`, but the snippet is what people actually copy.
+  // Browser runtimes take a publishable key and nothing else. A licence key
+  // must never appear here: a bundler inlines whatever the snippet names, so
+  // anything pasted into an app root reaches every visitor. The provider
+  // refuses a key that does not begin `pk_`, and the snippet is what people
+  // actually copy, so it has to be right on its own.
   react: {
     file: 'your app root',
     code: `import { RelintioProvider } from '@relintio/react-agent';

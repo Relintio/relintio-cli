@@ -107,3 +107,63 @@ test('a body that is not JSON does not crash the check', async () => {
   const result = await verifyLicense({ licenseKey: 'k', fetchImpl });
   assert.equal(result.ok, true);
 });
+
+/*
+ * The three answers that look like success on the wire and are not, or are not
+ * the whole story. Every one of them arrives as a 200 with `status: success` or
+ * a status word this command did not read, so reading the status code alone
+ * printed "the license is active" at a project that was not protected.
+ */
+test('a licence whose domain receives no policy is not an all-clear', () => {
+  const overLimit = interpret(200, {
+    status: 'success',
+    encrypted: false,
+    payload: null,
+    message: 'Domain limit reached (3/3). Upgrade plan.',
+  });
+
+  assert.equal(overLimit.ok, false);
+  assert.equal(overLimit.code, 'not-enforcing');
+  assert.match(overLimit.message, /Domain limit/);
+
+  const unlinked = interpret(200, {
+    status: 'success',
+    encrypted: false,
+    payload: null,
+    message: 'Domain unlinked from this license.',
+  });
+
+  assert.equal(unlinked.ok, false);
+  assert.equal(unlinked.code, 'not-enforcing');
+});
+
+test('an agent version the control plane refuses is a failure', () => {
+  const result = interpret(200, {
+    status: 'outdated',
+    message: 'Agent version outdated. Please update to the latest version.',
+    minimum_version: '0.3.0',
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'outdated');
+  assert.match(result.hint, /0\.3\.0/);
+});
+
+test('the monthly allowance is reported as a warning and never as a failure', () => {
+  const warned = interpret(200, {
+    status: 'success',
+    encrypted: true,
+    payload: 'x',
+    quota_status: 'warning',
+    quota_used: 900,
+    quota_limit: 1000,
+  });
+
+  assert.equal(warned.ok, true);
+  assert.match(warned.warning, /allowance/);
+
+  const clean = interpret(200, { status: 'success', encrypted: true, payload: 'x' });
+
+  assert.equal(clean.ok, true);
+  assert.equal(clean.warning, undefined);
+});

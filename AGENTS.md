@@ -5,7 +5,7 @@ The command-line installer for Relintio application protection. Zero runtime dep
 ## Layout
 
 ```
-bin/relintio.mjs        Entry point — Node version guard, exit code plumbing
+bin/relintio.mjs        Entry point: Node version guard, exit code plumbing
 src/cli.mjs             Help text, command dispatch, version
 src/args.mjs            Argument parser (no dependency)
 src/runtimes.mjs        The twelve runtimes: signals, packages, install commands
@@ -32,13 +32,13 @@ Break one of these and the tool becomes dangerous rather than merely broken.
 
 **Network failure is not install failure.** `init` returns `2`, not `1`, when everything is in place but verification failed. The install stands; the license or the network is the problem.
 
-**A `200` is not automatically success.** `interpret()` in `verify.mjs` checks the body — `status: "expired"` arrives with an HTTP 200 and means protection is off.
+**A `200` is not automatically success.** `interpret()` in `verify.mjs` checks the body. `status: "expired"` arrives with an HTTP 200 and means protection is off.
 
 **Keys are masked in output and never logged.** `mask()` in `init.mjs` and `doctor.mjs`.
 
 ## Tests
 
-`npm test` — `node --test`, no framework, 49 tests. One file per module. `test/wire.test.mjs` asserts every runtime ships a snippet, and re-parses the wired output with `node --check` so a wiring change cannot emit invalid JavaScript.
+`npm test` runs `node --test` with no framework, 49 tests. One file per module. `test/wire.test.mjs` asserts every runtime ships a snippet, and re-parses the wired output with `node --check` so a wiring change cannot emit invalid JavaScript.
 
 ## Publishing
 
