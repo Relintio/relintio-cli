@@ -22,6 +22,26 @@ export async function verifyLicense({
     return { ok: false, code: 'no-key', message: 'No license key was provided.' };
   }
 
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(apiUrl);
+  } catch {
+    return { ok: false, code: 'invalid-url', message: `Invalid API URL: ${apiUrl}` };
+  }
+
+  const isLoopback =
+    parsedUrl.hostname === 'localhost' ||
+    parsedUrl.hostname === '127.0.0.1' ||
+    parsedUrl.hostname === '[::1]';
+
+  if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && isLoopback)) {
+    return {
+      ok: false,
+      code: 'insecure-url',
+      message: 'Refusing to send a license key over an insecure URL. Use https:// (http:// is allowed only for localhost).',
+    };
+  }
+
   const url = `${apiUrl.replace(/\/+$/, '')}/verify`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

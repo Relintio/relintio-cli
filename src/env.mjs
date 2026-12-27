@@ -61,7 +61,7 @@ export function upsertEnv(dir, values, { file = '.env' } = {}) {
 }
 
 export function writeEnv(result) {
-  fs.writeFileSync(result.target, result.contents, 'utf8');
+  fs.writeFileSync(result.target, result.contents, { encoding: 'utf8', mode: 0o600 });
   return result;
 }
 

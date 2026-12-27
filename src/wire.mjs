@@ -266,17 +266,26 @@ const ENTRY_CANDIDATES = [
   'src/index.js',
 ];
 
+function resolveInside(dir, rel) {
+  if (typeof rel !== 'string' || rel.trim() === '') return null;
+  const root = path.resolve(dir);
+  const full = path.resolve(root, rel);
+  if (full !== root && !full.startsWith(root + path.sep)) return null;
+  return full;
+}
+
 /** Best guess at the file that boots this Node app. */
 export function findNodeEntry(dir = process.cwd()) {
   const node = nodeDependencies(dir);
   const declared = node?.pkg?.main;
 
   const ordered = [];
-  if (declared) ordered.push(declared);
+  if (typeof declared === 'string' && declared.trim() !== '') ordered.push(declared);
   ordered.push(...ENTRY_CANDIDATES);
 
   for (const rel of ordered) {
-    const full = path.join(dir, rel);
+    const full = resolveInside(dir, rel);
+    if (!full) continue;
     try {
       if (fs.statSync(full).isFile()) return rel;
     } catch {
@@ -306,7 +315,10 @@ app.use(ultimateProtectorExpress({
  * lets the caller print the snippet instead. Running twice is a no-op.
  */
 export function wireExpress(dir, entryRel) {
-  const entry = path.join(dir, entryRel);
+  const entry = resolveInside(dir, entryRel);
+  if (!entry) {
+    return { applied: false, reason: 'entry file path escapes project directory', entry: entryRel };
+  }
   let source;
   try {
     source = fs.readFileSync(entry, 'utf8');
@@ -360,7 +372,11 @@ export function wireExpress(dir, entryRel) {
 }
 
 export function commitWiring(dir, result) {
-  fs.writeFileSync(path.join(dir, result.entry), result.contents, 'utf8');
+  const entry = resolveInside(dir, result.entry);
+  if (!entry) {
+    throw new Error(`Refusing to write outside project directory: ${result.entry}`);
+  }
+  fs.writeFileSync(entry, result.contents, 'utf8');
   return result;
 }
 
